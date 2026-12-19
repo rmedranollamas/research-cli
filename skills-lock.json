@@ -11,18 +11,6 @@
       "source": "google-gemini/gemini-skills",
       "sourceType": "github",
       "computedHash": "282e88a5417d7de9230b63dda2c59fc640f5f96cb47034dd54efd0930b87627a"
-    },
-    "gemini-live-api-dev": {
-      "source": "google-gemini/gemini-skills",
-      "sourceType": "github",
-      "skillPath": "skills/gemini-live-api-dev/SKILL.md",
-      "computedHash": "d3a558b43681fd11798a25c63650368be6c2623d0aba6fabe7835483d092509b"
-    },
-    "gemini-omni-flash-api": {
-      "source": "google-gemini/gemini-skills",
-      "sourceType": "github",
-      "skillPath": "skills/gemini-omni-flash-api/SKILL.md",
-      "computedHash": "a975a1e145284a6e27bcc6a1759946271ac62fb0f671b342c3705eab9812a3dc"
     }
   }
 }
