@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -121,7 +122,9 @@ func TestGetEnv(t *testing.T) {
 
 	t.Run("returns fallback when key is not set", func(t *testing.T) {
 		key := "TEST_GETENV_UNSET_VAR_999"
-		os.Unsetenv(key)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
 		got := getEnv(key, "default_fallback")
 		if got != "default_fallback" {
 			t.Errorf("getEnv() = %q, want %q", got, "default_fallback")
@@ -135,4 +138,65 @@ func TestGetEnv(t *testing.T) {
 			t.Errorf("getEnv() = %q, want %q", got, "")
 		}
 	})
+}
+
+func TestParseDotenv(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  map[string]string
+	}{
+		{
+			name:  "plain key value, blank lines, and comments",
+			input: "# leading comment\n\nKEY=value\n  # indented comment\nOTHER=foo bar  \n",
+			want:  map[string]string{"KEY": "value", "OTHER": "foo bar"},
+		},
+		{
+			name:  "export prefix",
+			input: "export EXPORTED=yes\nexport\tTABBED=ok\n",
+			want:  map[string]string{"EXPORTED": "yes", "TABBED": "ok"},
+		},
+		{
+			name:  "single quoted preserves hash and backslashes literally",
+			input: `SINGLE='a # b \n \\ c'` + "\n",
+			want:  map[string]string{"SINGLE": `a # b \n \\ c`},
+		},
+		{
+			name:  "double quoted escapes and trailing comment",
+			input: `DOUBLE="line1\nline2\t\"q\"\\" # trailing comment` + "\n",
+			want:  map[string]string{"DOUBLE": "line1\nline2\t\"q\"\\"},
+		},
+		{
+			name:  "unquoted inline comment vs hash inside token",
+			input: "COLOR=#ff0000\nWITH_COMMENT=hello # world\nTAB_COMMENT=hi\t# note\n",
+			want:  map[string]string{"COLOR": "#ff0000", "WITH_COMMENT": "hello", "TAB_COMMENT": "hi"},
+		},
+		{
+			name:  "values containing equals sign",
+			input: "URL=https://example.test/api?a=1&b=2\n",
+			want:  map[string]string{"URL": "https://example.test/api?a=1&b=2"},
+		},
+		{
+			name:  "empty value",
+			input: "EMPTY=\n",
+			want:  map[string]string{"EMPTY": ""},
+		},
+		{
+			name:  "leading UTF-8 BOM",
+			input: "\uFEFFKEY=val\n",
+			want:  map[string]string{"KEY": "val"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseDotenv(strings.NewReader(tt.input))
+			if err != nil {
+				t.Fatalf("parseDotenv() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("parseDotenv() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
 }

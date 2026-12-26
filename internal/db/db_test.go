@@ -11,11 +11,15 @@ import (
 
 func resetTestDB(t *testing.T, path string) {
 	t.Helper()
-	ResetDBForTesting()
+	if err := ResetDBForTesting(); err != nil {
+		t.Fatal(err)
+	}
 	oldPath := config.DbPath
 	config.DbPath = path
 	t.Cleanup(func() {
-		ResetDBForTesting()
+		if err := ResetDBForTesting(); err != nil {
+			t.Errorf("failed to reset database: %v", err)
+		}
 		config.DbPath = oldPath
 	})
 }
@@ -26,18 +30,18 @@ func TestTaskLifecycle(t *testing.T) {
 
 	parentID := "parent-1"
 	interactionIDInit := "interaction-init"
-	taskID, err := SaveTask("query", "model", &interactionIDInit, &parentID)
+	taskID, err := SaveTask(t.Context(), "query", "model", &interactionIDInit, &parentID)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	report := "report"
 	interactionID := "interaction-1"
-	if err := UpdateTask(taskID, "COMPLETED", &report, &interactionID); err != nil {
+	if err := UpdateTask(t.Context(), taskID, "COMPLETED", &report, &interactionID); err != nil {
 		t.Fatal(err)
 	}
 
-	task, err := GetTask(taskID)
+	task, err := GetTask(t.Context(), taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +52,7 @@ func TestTaskLifecycle(t *testing.T) {
 		t.Fatalf("GetTask() = %+v", task)
 	}
 
-	tasks, err := GetRecentTasks(10)
+	tasks, err := GetRecentTasks(t.Context(), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,17 +65,17 @@ func TestUpdateTaskWithoutInteractionID(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "history.db")
 	resetTestDB(t, dbPath)
 
-	taskID, err := SaveTask("query without interaction", "model-b", nil, nil)
+	taskID, err := SaveTask(t.Context(), "query without interaction", "model-b", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	report := "failed report"
-	if err := UpdateTask(taskID, "FAILED", &report, nil); err != nil {
+	if err := UpdateTask(t.Context(), taskID, "FAILED", &report, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	task, err := GetTask(taskID)
+	task, err := GetTask(t.Context(), taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +91,11 @@ func TestGetTaskNotFound(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "history.db")
 	resetTestDB(t, dbPath)
 
-	if _, err := GetDB(); err != nil {
+	if _, err := GetDB(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	task, err := GetTask(999999)
+	task, err := GetTask(t.Context(), 999999)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -106,12 +110,12 @@ func TestGetRecentTasksLimitsAndOrder(t *testing.T) {
 
 	for i := 1; i <= 5; i++ {
 		q := "query " + string(rune('0'+i))
-		if _, err := SaveTask(q, "model", nil, nil); err != nil {
+		if _, err := SaveTask(t.Context(), q, "model", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	tasks, err := GetRecentTasks(3)
+	tasks, err := GetRecentTasks(t.Context(), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +123,7 @@ func TestGetRecentTasksLimitsAndOrder(t *testing.T) {
 		t.Fatalf("expected 3 tasks, got %d", len(tasks))
 	}
 
-	tasksAll, err := GetRecentTasks(10)
+	tasksAll, err := GetRecentTasks(t.Context(), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +131,7 @@ func TestGetRecentTasksLimitsAndOrder(t *testing.T) {
 		t.Fatalf("expected 5 tasks, got %d", len(tasksAll))
 	}
 
-	tasksZero, err := GetRecentTasks(0)
+	tasksZero, err := GetRecentTasks(t.Context(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +144,7 @@ func TestGetDBCreatesPrivateDatabaseFile(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "nested", "history.db")
 	resetTestDB(t, dbPath)
 
-	if _, err := GetDB(); err != nil {
+	if _, err := GetDB(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,7 +166,7 @@ func TestGetDBExistingDirectoryPermissions(t *testing.T) {
 	dbPath := filepath.Join(dbDir, "history.db")
 	resetTestDB(t, dbPath)
 
-	if _, err := GetDB(); err != nil {
+	if _, err := GetDB(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -186,7 +190,7 @@ func TestGetDBRejectsSymlinks(t *testing.T) {
 
 	resetTestDB(t, symlinkPath)
 
-	_, err := GetDB()
+	_, err := GetDB(t.Context())
 	if err == nil {
 		t.Fatal("expected GetDB to fail when dbPath is a symlink")
 	}
@@ -199,18 +203,22 @@ func TestGetDBRejectsSymlinks(t *testing.T) {
 
 func BenchmarkGetRecentTasks(b *testing.B) {
 	dbPath := filepath.Join(b.TempDir(), "bench.db")
-	ResetDBForTesting()
+	if err := ResetDBForTesting(); err != nil {
+		b.Fatal(err)
+	}
 	oldPath := config.DbPath
 	config.DbPath = dbPath
 	defer func() {
-		ResetDBForTesting()
+		if err := ResetDBForTesting(); err != nil {
+			b.Errorf("failed to reset database: %v", err)
+		}
 		config.DbPath = oldPath
 	}()
 
 	for i := 0; i < 100; i++ {
 		interaction := "inter-" + string(rune('0'+i))
 		parent := "parent-123"
-		if _, err := SaveTask("query string for benchmark", "model-name", &interaction, &parent); err != nil {
+		if _, err := SaveTask(b.Context(), "query string for benchmark", "model-name", &interaction, &parent); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -218,7 +226,7 @@ func BenchmarkGetRecentTasks(b *testing.B) {
 	b.ResetTimer()
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		tasks, err := GetRecentTasks(100)
+		tasks, err := GetRecentTasks(b.Context(), 100)
 		if err != nil {
 			b.Fatal(err)
 		}

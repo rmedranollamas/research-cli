@@ -92,7 +92,7 @@ func BenchmarkUploadFiles_Concurrent(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := uploadFilesConcurrent(context.Background(), paths, mockUpload)
+		_, err := uploadFilesConcurrent(b.Context(), paths, mockUpload)
 		if err != nil {
 			b.Fatal(err)
 		}

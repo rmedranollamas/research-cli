@@ -10,7 +10,7 @@ import (
 
 func TestNewResearchAgent(t *testing.T) {
 	t.Run("valid secure baseURL", func(t *testing.T) {
-		agent, err := NewResearchAgent("test-api-key", "https://api.example.com")
+		agent, err := NewResearchAgent(t.Context(), "test-api-key", "https://api.example.com")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -23,7 +23,7 @@ func TestNewResearchAgent(t *testing.T) {
 	})
 
 	t.Run("valid loopback http baseURL", func(t *testing.T) {
-		agent, err := NewResearchAgent("test-api-key", "http://127.0.0.1:8080")
+		agent, err := NewResearchAgent(t.Context(), "test-api-key", "http://127.0.0.1:8080")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -33,7 +33,7 @@ func TestNewResearchAgent(t *testing.T) {
 	})
 
 	t.Run("insecure remote http baseURL rejected", func(t *testing.T) {
-		agent, err := NewResearchAgent("test-api-key", "http://api.example.com")
+		agent, err := NewResearchAgent(t.Context(), "test-api-key", "http://api.example.com")
 		if err == nil {
 			t.Fatal("expected error for insecure http baseURL, got nil")
 		}
@@ -47,7 +47,7 @@ func TestNewResearchAgent(t *testing.T) {
 	})
 
 	t.Run("empty baseURL uses default", func(t *testing.T) {
-		agent, err := NewResearchAgent("test-api-key", "")
+		agent, err := NewResearchAgent(t.Context(), "test-api-key", "")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

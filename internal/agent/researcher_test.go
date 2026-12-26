@@ -18,11 +18,15 @@ import (
 
 func resetDBForAgentTest(t *testing.T) {
 	t.Helper()
-	db.ResetDBForTesting()
+	if err := db.ResetDBForTesting(); err != nil {
+		t.Fatal(err)
+	}
 	oldDBPath := config.DbPath
 	config.DbPath = filepath.Join(t.TempDir(), "history.db")
 	t.Cleanup(func() {
-		db.ResetDBForTesting()
+		if err := db.ResetDBForTesting(); err != nil {
+			t.Errorf("failed to reset database: %v", err)
+		}
 		config.DbPath = oldDBPath
 	})
 }
@@ -103,7 +107,7 @@ func TestProcessSSELineAppendsContentAndDelta(t *testing.T) {
 	var interactionID string
 	var reportParts []string
 
-	processSSELine(line, &interactionID, &reportParts, 1, false)
+	processSSELine(t.Context(), line, &interactionID, &reportParts, 1, false)
 
 	if got := reportParts; len(got) != 2 || got[0] != "hello " || got[1] != "world" {
 		t.Fatalf("reportParts = %#v", got)
@@ -126,7 +130,7 @@ func TestProcessSSELineImageDelta(t *testing.T) {
 	var interactionID string
 	var reportParts []string
 
-	processSSELine(line, &interactionID, &reportParts, 123, true)
+	processSSELine(t.Context(), line, &interactionID, &reportParts, 123, true)
 
 	files, err := os.ReadDir(workspace)
 	if err != nil {
@@ -145,7 +149,7 @@ func TestProcessSSELineInvalidJSON(t *testing.T) {
 	line := `data: {invalid json`
 	var interactionID string
 	var reportParts []string
-	processSSELine(line, &interactionID, &reportParts, 1, false)
+	processSSELine(t.Context(), line, &interactionID, &reportParts, 1, false)
 	if len(reportParts) != 0 {
 		t.Fatalf("expected 0 report parts for invalid json, got %d", len(reportParts))
 	}
@@ -217,11 +221,13 @@ func TestRunResearchAndRunSearch(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("data: {\"interaction\":{\"id\":\"inter-123\"},\"delta\":{\"type\":\"text\",\"text\":\"result report\"}}\n"))
+		if _, err := w.Write([]byte("data: {\"interaction\":{\"id\":\"inter-123\"},\"delta\":{\"type\":\"text\",\"text\":\"result report\"}}\n")); err != nil {
+			t.Errorf("failed to write SSE response: %v", err)
+		}
 	}))
 	t.Cleanup(ts.Close)
 
-	a, err := NewResearchAgent("test-api-key", ts.URL)
+	a, err := NewResearchAgent(t.Context(), "test-api-key", ts.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,11 +258,13 @@ func TestPollInteractionSuccess(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"COMPLETED","outputs":[{"text":"polled output"}]}`))
+		if _, err := w.Write([]byte(`{"status":"COMPLETED","outputs":[{"text":"polled output"}]}`)); err != nil {
+			t.Errorf("failed to write poll response: %v", err)
+		}
 	}))
 	t.Cleanup(ts.Close)
 
-	a, err := NewResearchAgent("test-api-key", ts.URL)
+	a, err := NewResearchAgent(t.Context(), "test-api-key", ts.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,11 +283,13 @@ func TestPollInteractionFailed(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"FAILED","error":"task execution error"}`))
+		if _, err := w.Write([]byte(`{"status":"FAILED","error":"task execution error"}`)); err != nil {
+			t.Errorf("failed to write failed poll response: %v", err)
+		}
 	}))
 	t.Cleanup(ts.Close)
 
-	a, err := NewResearchAgent("test-api-key", ts.URL)
+	a, err := NewResearchAgent(t.Context(), "test-api-key", ts.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,11 +317,13 @@ func TestGenerateImageSuccess(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(fmt.Sprintf(`{"outputs":[{"type":"image","data":"%s"}]}`, b64Data)))
+		if _, err := fmt.Fprintf(w, `{"outputs":[{"type":"image","data":"%s"}]}`, b64Data); err != nil {
+			t.Errorf("failed to write image response: %v", err)
+		}
 	}))
 	t.Cleanup(ts.Close)
 
-	a, err := NewResearchAgent("test-api-key", ts.URL)
+	a, err := NewResearchAgent(t.Context(), "test-api-key", ts.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,11 +348,13 @@ func TestGenerateImageNoOutput(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"outputs":[]}`))
+		if _, err := w.Write([]byte(`{"outputs":[]}`)); err != nil {
+			t.Errorf("failed to write empty outputs response: %v", err)
+		}
 	}))
 	t.Cleanup(ts.Close)
 
-	a, err := NewResearchAgent("test-api-key", ts.URL)
+	a, err := NewResearchAgent(t.Context(), "test-api-key", ts.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +394,7 @@ func TestStreamInteractionFallbackPolling(t *testing.T) {
 	resetDBForAgentTest(t)
 
 	// Pre-create task in DB
-	taskID, err := db.SaveTask("query", "model", nil, nil)
+	taskID, err := db.SaveTask(t.Context(), "query", "model", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,16 +402,20 @@ func TestStreamInteractionFallbackPolling(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "interactions/poll-id") {
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"status":"COMPLETED","response":{"text":"polled fallback text"}}`))
+			if _, err := w.Write([]byte(`{"status":"COMPLETED","response":{"text":"polled fallback text"}}`)); err != nil {
+				t.Errorf("failed to write fallback poll response: %v", err)
+			}
 			return
 		}
 		// SSE stream returns interaction ID without report parts
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("data: {\"interaction\":{\"id\":\"poll-id\"}}\n"))
+		if _, err := w.Write([]byte("data: {\"interaction\":{\"id\":\"poll-id\"}}\n")); err != nil {
+			t.Errorf("failed to write SSE stream response: %v", err)
+		}
 	}))
 	t.Cleanup(ts.Close)
 
-	a, err := NewResearchAgent("test-api-key", ts.URL)
+	a, err := NewResearchAgent(t.Context(), "test-api-key", ts.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

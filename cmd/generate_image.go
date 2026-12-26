@@ -14,16 +14,25 @@ var generateImageCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		prompt := args[0]
-		outputPath, _ := cmd.Flags().GetString("output")
-		model, _ := cmd.Flags().GetString("model")
-		force, _ := cmd.Flags().GetBool("force")
-
-		a, err := newAgentFromConfig()
+		outputPath, err := cmd.Flags().GetString("output")
+		if err != nil {
+			return err
+		}
+		model, err := cmd.Flags().GetString("model")
+		if err != nil {
+			return err
+		}
+		force, err := cmd.Flags().GetBool("force")
 		if err != nil {
 			return err
 		}
 
 		ctx := cmd.Context()
+		a, err := newAgentFromConfig(ctx)
+		if err != nil {
+			return err
+		}
+
 		fmt.Printf("Generating image for: %s\n", prompt)
 
 		err = a.GenerateImage(ctx, prompt, outputPath, model, force)

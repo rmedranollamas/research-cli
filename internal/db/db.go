@@ -1,7 +1,9 @@
 package db
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,8 +14,8 @@ import (
 )
 
 var (
-	db     *sql.DB
-	dbOnce sync.Once
+	db   *sql.DB
+	dbMu sync.Mutex
 )
 
 type Task struct {
@@ -27,81 +29,82 @@ type Task struct {
 	CreatedAt     string
 }
 
-func ResetDBForTesting() {
-	if db != nil {
-		_ = db.Close()
+func ResetDBForTesting() error {
+	dbMu.Lock()
+	defer dbMu.Unlock()
+	if db == nil {
+		return nil
 	}
+	err := db.Close()
 	db = nil
-	dbOnce = sync.Once{}
+	return err
 }
 
-func GetDB() (*sql.DB, error) {
-	var err error
-	dbOnce.Do(func() {
-		dbPath := config.DbPath
-		dbDir := filepath.Dir(dbPath)
+func GetDB(ctx context.Context) (*sql.DB, error) {
+	dbMu.Lock()
+	defer dbMu.Unlock()
 
-		if dbDir != "" {
-			_, statErr := os.Stat(dbDir)
-			if os.IsNotExist(statErr) {
-				err = os.MkdirAll(dbDir, 0700)
-				if err != nil {
-					return
-				}
-			} else if statErr != nil {
-				err = statErr
-				return
-			} else {
-				// Secure TOCTOU fallback using os package
-				f, openErr := os.Open(dbDir)
-				if openErr != nil {
-					err = openErr
-					return
-				}
-				if chmodErr := f.Chmod(0700); chmodErr != nil {
-					_ = f.Close()
-					err = chmodErr
-					return
-				}
-				if closeErr := f.Close(); closeErr != nil {
-					err = closeErr
-					return
-				}
+	if db != nil {
+		return db, nil
+	}
+
+	dbPath := config.DbPath
+	dbDir := filepath.Dir(dbPath)
+
+	if dbDir != "" {
+		_, statErr := os.Stat(dbDir)
+		if errors.Is(statErr, os.ErrNotExist) {
+			if err := os.MkdirAll(dbDir, 0700); err != nil {
+				return nil, err
+			}
+		} else if statErr != nil {
+			return nil, statErr
+		} else {
+			// Secure TOCTOU fallback using os package
+			f, openErr := os.Open(dbDir)
+			if openErr != nil {
+				return nil, openErr
+			}
+			if chmodErr := f.Chmod(0700); chmodErr != nil {
+				return nil, errors.Join(chmodErr, f.Close())
+			}
+			if closeErr := f.Close(); closeErr != nil {
+				return nil, closeErr
 			}
 		}
+	}
 
-		db, err = sql.Open("sqlite", dbPath)
-		if err != nil {
-			return
-		}
+	conn, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, err
+	}
 
-		if err = db.Ping(); err != nil {
-			return
-		}
+	if err := conn.PingContext(ctx); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
 
-		var info os.FileInfo
-		if info, err = os.Lstat(dbPath); err != nil {
-			return
-		}
-		if !info.Mode().IsRegular() {
-			err = fmt.Errorf("database file %s is not a regular file", dbPath)
-			return
-		}
+	info, err := os.Lstat(dbPath)
+	if err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.Join(fmt.Errorf("database file %s is not a regular file", dbPath), conn.Close())
+	}
 
-		if err = os.Chmod(dbPath, 0600); err != nil {
-			return
-		}
+	if err := os.Chmod(dbPath, 0600); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
 
-		if err = initSchema(db); err != nil {
-			return
-		}
-	})
+	if err := initSchema(ctx, conn); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
 
-	return db, err
+	db = conn
+	return db, nil
 }
 
-func initSchema(db *sql.DB) error {
-	_, err := db.Exec(`
+func initSchema(ctx context.Context, conn *sql.DB) error {
+	_, err := conn.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS research_tasks (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			interaction_id TEXT UNIQUE, 
@@ -117,17 +120,18 @@ func initSchema(db *sql.DB) error {
 		return err
 	}
 
-	_, err = db.Exec("CREATE INDEX IF NOT EXISTS idx_research_tasks_created_at ON research_tasks (created_at)")
+	_, err = conn.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_research_tasks_created_at ON research_tasks (created_at)")
 	return err
 }
 
-func SaveTask(query, model string, interactionID, parentID *string) (int64, error) {
-	conn, err := GetDB()
+func SaveTask(ctx context.Context, query, model string, interactionID, parentID *string) (int64, error) {
+	conn, err := GetDB(ctx)
 	if err != nil {
 		return 0, err
 	}
 
-	res, err := conn.Exec(
+	res, err := conn.ExecContext(
+		ctx,
 		"INSERT INTO research_tasks (query, model, interaction_id, status, parent_id) VALUES (?, ?, ?, ?, ?)",
 		query, model, interactionID, "PENDING", parentID,
 	)
@@ -138,19 +142,21 @@ func SaveTask(query, model string, interactionID, parentID *string) (int64, erro
 	return res.LastInsertId()
 }
 
-func UpdateTask(taskID int64, status string, report, interactionID *string) error {
-	conn, err := GetDB()
+func UpdateTask(ctx context.Context, taskID int64, status string, report, interactionID *string) error {
+	conn, err := GetDB(ctx)
 	if err != nil {
 		return err
 	}
 
 	if interactionID != nil {
-		_, err = conn.Exec(
+		_, err = conn.ExecContext(
+			ctx,
 			"UPDATE research_tasks SET status = ?, report = ?, interaction_id = ? WHERE id = ?",
 			status, report, interactionID, taskID,
 		)
 	} else {
-		_, err = conn.Exec(
+		_, err = conn.ExecContext(
+			ctx,
 			"UPDATE research_tasks SET status = ?, report = ? WHERE id = ?",
 			status, report, taskID,
 		)
@@ -158,17 +164,17 @@ func UpdateTask(taskID int64, status string, report, interactionID *string) erro
 	return err
 }
 
-func GetTask(taskID int64) (*Task, error) {
-	conn, err := GetDB()
+func GetTask(ctx context.Context, taskID int64) (*Task, error) {
+	conn, err := GetDB(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	row := conn.QueryRow("SELECT query, report, status FROM research_tasks WHERE id = ?", taskID)
+	row := conn.QueryRowContext(ctx, "SELECT query, report, status FROM research_tasks WHERE id = ?", taskID)
 	var t Task
 	err = row.Scan(&t.Query, &t.Report, &t.Status)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, err
@@ -177,26 +183,31 @@ func GetTask(taskID int64) (*Task, error) {
 	return &t, nil
 }
 
-func GetRecentTasks(limit int) ([]Task, error) {
-	conn, err := GetDB()
+func GetRecentTasks(ctx context.Context, limit int) (tasks []Task, retErr error) {
+	conn, err := GetDB(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := conn.Query(
+	rows, err := conn.QueryContext(
+		ctx,
 		"SELECT id, query, status, created_at, interaction_id FROM research_tasks ORDER BY created_at DESC LIMIT ?",
 		limit,
 	)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); retErr == nil && closeErr != nil {
+			retErr = closeErr
+		}
+	}()
 
 	capacity := limit
 	if capacity < 0 {
 		capacity = 0
 	}
-	tasks := make([]Task, 0, capacity)
+	tasks = make([]Task, 0, capacity)
 	for rows.Next() {
 		var t Task
 		err := rows.Scan(&t.ID, &t.Query, &t.Status, &t.CreatedAt, &t.InteractionID)
@@ -204,6 +215,9 @@ func GetRecentTasks(limit int) ([]Task, error) {
 			return nil, err
 		}
 		tasks = append(tasks, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return tasks, nil
 }

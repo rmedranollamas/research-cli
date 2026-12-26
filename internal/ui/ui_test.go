@@ -15,26 +15,52 @@ func stripANSI(s string) string {
 	return ansiEscapeRE.ReplaceAllString(s, "")
 }
 
-func captureOutput(f func()) string {
+func captureOutput(t *testing.T, f func()) string {
+	t.Helper()
+
 	old := os.Stdout
-	r, w, _ := os.Pipe()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("failed to create pipe: %v", err)
+	}
+	if r == nil || w == nil {
+		t.Fatal("os.Pipe returned nil file")
+	}
 	os.Stdout = w
 
 	defer func() {
 		os.Stdout = old
 	}()
 
-	outC := make(chan string)
+	type copyResult struct {
+		output string
+		err    error
+	}
+
+	outC := make(chan copyResult, 1)
 	// copy the output in a separate goroutine so printing can't block
-	go func() {
+	go func(reader *os.File) {
 		var buf bytes.Buffer
-		io.Copy(&buf, r)
-		outC <- buf.String()
-	}()
+		_, copyErr := io.Copy(&buf, reader)
+		outC <- copyResult{output: buf.String(), err: copyErr}
+	}(r)
 
 	f()
-	w.Close()
-	return <-outC
+	if err := w.Close(); err != nil {
+		if rErr := r.Close(); rErr != nil {
+			t.Errorf("failed to close read pipe: %v", rErr)
+		}
+		<-outC
+		t.Fatalf("failed to close write pipe: %v", err)
+	}
+	res := <-outC
+	if err := r.Close(); err != nil {
+		t.Fatalf("failed to close read pipe: %v", err)
+	}
+	if res.err != nil {
+		t.Fatalf("failed to read captured output: %v", res.err)
+	}
+	return res.output
 }
 
 func TestPrintError(t *testing.T) {
@@ -67,7 +93,7 @@ func TestPrintError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(func() {
+			got := captureOutput(t, func() {
 				PrintError(tt.msg)
 			})
 			gotClean := stripANSI(got)
@@ -110,7 +136,7 @@ func TestPrintSuccess(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(func() {
+			got := captureOutput(t, func() {
 				PrintSuccess(tt.msg)
 			})
 			gotClean := stripANSI(got)
@@ -150,7 +176,7 @@ func TestPrintReport(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(func() {
+			got := captureOutput(t, func() {
 				PrintReport(tt.report)
 			})
 
@@ -160,9 +186,10 @@ func TestPrintReport(t *testing.T) {
 			}
 
 			// Verify expected content sub-strings exist
+			gotClean := stripANSI(got)
 			for _, exp := range tt.expectedContains {
-				if !strings.Contains(got, exp) {
-					t.Errorf("PrintReport() output missing expected string %q", exp)
+				if !strings.Contains(gotClean, exp) {
+					t.Errorf("PrintReport() output missing expected string %q, got: %q", exp, gotClean)
 				}
 			}
 		})
@@ -214,7 +241,7 @@ func TestPrintPanel(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := captureOutput(func() {
+			got := captureOutput(t, func() {
 				PrintPanel(tt.title, tt.query, tt.model)
 			})
 			gotClean := stripANSI(got)
@@ -226,3 +253,69 @@ func TestPrintPanel(t *testing.T) {
 		})
 	}
 }
+
+func TestUseColorRespectsEnv(t *testing.T) {
+	tests := []struct {
+		name      string
+		noColor   *string
+		term      string
+		wantColor bool
+	}{
+		{
+			name:      "NO_COLOR set disables color",
+			noColor:   strPtr("1"),
+			term:      "xterm-256color",
+			wantColor: false,
+		},
+		{
+			name:      "TERM dumb disables color",
+			noColor:   nil,
+			term:      "dumb",
+			wantColor: false,
+		},
+		{
+			name:      "standard terminal enables color",
+			noColor:   nil,
+			term:      "xterm-256color",
+			wantColor: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.noColor != nil {
+				t.Setenv("NO_COLOR", *tt.noColor)
+			} else if _, exists := os.LookupEnv("NO_COLOR"); exists {
+				old, ok := os.LookupEnv("NO_COLOR")
+				if err := os.Unsetenv("NO_COLOR"); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if ok {
+						if err := os.Setenv("NO_COLOR", old); err != nil {
+							t.Errorf("failed to restore NO_COLOR: %v", err)
+						}
+					}
+				})
+			}
+			t.Setenv("TERM", tt.term)
+
+			errOut := captureOutput(t, func() { PrintError("boom") })
+			okOut := captureOutput(t, func() { PrintSuccess("ok") })
+			panelOut := captureOutput(t, func() { PrintPanel("T", "Q", "M") })
+
+			for label, out := range map[string]string{
+				"PrintError":   errOut,
+				"PrintSuccess": okOut,
+				"PrintPanel":   panelOut,
+			} {
+				hasANSI := strings.Contains(out, "\x1b[")
+				if hasANSI != tt.wantColor {
+					t.Errorf("%s hasANSI=%v, want %v (output=%q)", label, hasANSI, tt.wantColor, out)
+				}
+			}
+		})
+	}
+}
+
+func strPtr(s string) *string { return &s }

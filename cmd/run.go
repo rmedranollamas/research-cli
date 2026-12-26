@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"fmt"
+
 	"github.com/google/research-cli/internal/config"
 	"github.com/google/research-cli/internal/ui"
 	"github.com/spf13/cobra"
@@ -16,30 +18,63 @@ var runCmd = &cobra.Command{
 }
 
 func runResearchCommand(cmd *cobra.Command, query string) error {
-	filePaths, _ := cmd.Flags().GetStringSlice("file")
-	urls, _ := cmd.Flags().GetStringSlice("url")
-	model, _ := cmd.Flags().GetString("model")
+	filePaths, err := cmd.Flags().GetStringSlice("file")
+	if err != nil {
+		return err
+	}
+	urls, err := cmd.Flags().GetStringSlice("url")
+	if err != nil {
+		return err
+	}
+	model, err := cmd.Flags().GetString("model")
+	if err != nil {
+		return err
+	}
 	if !cmd.Flags().Changed("model") {
 		model = config.DefaultModel
 	}
-	parent, _ := cmd.Flags().GetString("parent")
-	thinkingLevel, _ := cmd.Flags().GetString("thinking")
-	if thinkingLevel == "" {
-		thinkingLevel, _ = cmd.Flags().GetString("thinking-level")
+	parent, err := cmd.Flags().GetString("parent")
+	if err != nil {
+		return err
 	}
-	collaborativePlanning, _ := cmd.Flags().GetBool("plan")
-	noSearch, _ := cmd.Flags().GetBool("no-search")
-	visualization, _ := cmd.Flags().GetBool("visualization")
-	visAlias, _ := cmd.Flags().GetBool("vis")
+	thinkingLevel, err := cmd.Flags().GetString("thinking")
+	if err != nil {
+		return err
+	}
+	if thinkingLevel == "" {
+		thinkingLevel, err = cmd.Flags().GetString("thinking-level")
+		if err != nil {
+			return err
+		}
+	}
+	collaborativePlanning, err := cmd.Flags().GetBool("plan")
+	if err != nil {
+		return err
+	}
+	noSearch, err := cmd.Flags().GetBool("no-search")
+	if err != nil {
+		return err
+	}
+	visualization, err := cmd.Flags().GetBool("visualization")
+	if err != nil {
+		return err
+	}
+	visAlias, err := cmd.Flags().GetBool("vis")
+	if err != nil {
+		return err
+	}
 	visualization = visualization || visAlias
-	verbose, _ := cmd.Flags().GetBool("verbose")
-
-	a, err := newAgentFromConfig()
+	verbose, err := cmd.Flags().GetBool("verbose")
 	if err != nil {
 		return err
 	}
 
 	ctx := cmd.Context()
+	a, err := newAgentFromConfig(ctx)
+	if err != nil {
+		return err
+	}
+
 	var fileURIs []string
 	if len(filePaths) > 0 {
 		fileURIs, err = a.UploadFiles(ctx, filePaths)
@@ -57,8 +92,14 @@ func runResearchCommand(cmd *cobra.Command, query string) error {
 
 	ui.PrintReport(report)
 
-	output, _ := cmd.Flags().GetString("output")
-	force, _ := cmd.Flags().GetBool("force")
+	output, err := cmd.Flags().GetString("output")
+	if err != nil {
+		return err
+	}
+	force, err := cmd.Flags().GetBool("force")
+	if err != nil {
+		return err
+	}
 	return saveReportIfRequested(report, output, force)
 }
 
@@ -77,5 +118,7 @@ func init() {
 	runCmd.Flags().BoolP("verbose", "v", false, "Show detailed reasoning thoughts")
 	runCmd.Flags().StringP("output", "o", "", "Output file to save the report")
 	runCmd.Flags().BoolP("force", "f", false, "Force overwrite output file")
-	_ = runCmd.Flags().MarkHidden("thinking-level")
+	if err := runCmd.Flags().MarkHidden("thinking-level"); err != nil {
+		panic(fmt.Sprintf("failed to mark thinking-level flag hidden: %v", err))
+	}
 }

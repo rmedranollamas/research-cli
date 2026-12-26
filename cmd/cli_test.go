@@ -15,9 +15,47 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func resetCobraFlags(t *testing.T) {
+	t.Helper()
+	cmdFlags := []struct {
+		cmd   *cobra.Command
+		names []string
+	}{
+		{rootCmd, []string{"version", "help"}},
+		{runCmd, []string{"file", "url", "model", "parent", "thinking", "thinking-level", "plan", "no-search", "visualization", "vis", "verbose", "output", "force", "help"}},
+		{searchCmd, []string{"model", "parent", "verbose", "output", "force", "help"}},
+		{statusCmd, []string{"output", "force", "help"}},
+		{showCmd, []string{"output", "force", "help"}},
+		{listCmd, []string{"limit", "help"}},
+		{generateImageCmd, []string{"output", "force", "model", "help"}},
+	}
+	for _, entry := range cmdFlags {
+		for _, name := range entry.names {
+			f := entry.cmd.Flags().Lookup(name)
+			if f == nil {
+				continue
+			}
+			if sv, ok := f.Value.(interface{ Replace([]string) error }); ok {
+				if err := sv.Replace(nil); err != nil {
+					t.Errorf("failed to reset slice flag %s on %s: %v", name, entry.cmd.Name(), err)
+				}
+			} else if err := f.Value.Set(f.DefValue); err != nil {
+				t.Errorf("failed to reset flag %s on %s: %v", name, entry.cmd.Name(), err)
+			}
+			f.Changed = false
+		}
+	}
+	rootCmd.SetOut(nil)
+	rootCmd.SetErr(nil)
+	rootCmd.SetArgs(nil)
+}
+
 func setupCmdTestEnv(t *testing.T) (*httptest.Server, string, string) {
 	t.Helper()
-	db.ResetDBForTesting()
+	resetCobraFlags(t)
+	if err := db.ResetDBForTesting(); err != nil {
+		t.Fatal(err)
+	}
 
 	workspace := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "history.db")
@@ -34,17 +72,23 @@ func setupCmdTestEnv(t *testing.T) (*httptest.Server, string, string) {
 		if strings.Contains(r.URL.Path, "/v1alpha/interactions") && r.Method == "POST" {
 			if strings.Contains(r.URL.RawQuery, "alt=sse") {
 				w.WriteHeader(http.StatusOK)
-				w.Write([]byte("data: {\"interaction\":{\"id\":\"cmd-inter-1\"},\"delta\":{\"type\":\"text\",\"text\":\"CLI report output\"}}\n"))
+				if _, err := w.Write([]byte("data: {\"interaction\":{\"id\":\"cmd-inter-1\"},\"delta\":{\"type\":\"text\",\"text\":\"CLI report output\"}}\n")); err != nil {
+					t.Errorf("failed to write SSE response: %v", err)
+				}
 				return
 			}
 			// Image generation or JSON POST
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"outputs":[{"type":"image","data":"aGVsbG8="}]}`))
+			if _, err := w.Write([]byte(`{"outputs":[{"type":"image","data":"aGVsbG8="}]}`)); err != nil {
+				t.Errorf("failed to write image response: %v", err)
+			}
 			return
 		}
 		if strings.Contains(r.URL.Path, "/v1alpha/interactions/status-id") {
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte(`{"status":"COMPLETED","outputs":[{"text":"status report text"}]}`))
+			if _, err := w.Write([]byte(`{"status":"COMPLETED","outputs":[{"text":"status report text"}]}`)); err != nil {
+				t.Errorf("failed to write status response: %v", err)
+			}
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -63,27 +107,29 @@ func setupCmdTestEnv(t *testing.T) (*httptest.Server, string, string) {
 	}
 
 	// Make current working directory equal to workspace for relative path saving in tests
-	oldWd, err := os.Getwd()
-	if err == nil {
-		_ = os.Chdir(workspace)
-	}
+	t.Chdir(workspace)
 
 	t.Cleanup(func() {
 		ts.Close()
-		db.ResetDBForTesting()
+		if err := db.ResetDBForTesting(); err != nil {
+			t.Errorf("failed to reset database: %v", err)
+		}
 		config.WorkspaceDir = oldWorkspace
 		config.DbPath = oldDBPath
 		config.GeminiApiBaseUrl = oldBaseURL
 		rootCmd.PersistentPreRun = cobraPreRun
-		if oldWd != "" {
-			_ = os.Chdir(oldWd)
-		}
+		resetCobraFlags(t)
 	})
 
 	return ts, workspace, dbPath
 }
 
 func TestRootCmdVersion(t *testing.T) {
+	resetCobraFlags(t)
+	t.Cleanup(func() {
+		resetCobraFlags(t)
+	})
+
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetErr(buf)
@@ -100,8 +146,7 @@ func TestRootCmdVersion(t *testing.T) {
 }
 
 func TestRootCmdDefaultQuery(t *testing.T) {
-	_, workspace, _ := setupCmdTestEnv(t)
-	_ = workspace
+	setupCmdTestEnv(t)
 
 	rootCmd.SetArgs([]string{"quantum computing"})
 	err := rootCmd.Execute()
@@ -173,11 +218,11 @@ func TestShowCmd(t *testing.T) {
 	_, workspace, _ := setupCmdTestEnv(t)
 
 	reportText := "DB saved report"
-	taskID, err := db.SaveTask("show query", "model-x", nil, nil)
+	taskID, err := db.SaveTask(t.Context(), "show query", "model-x", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpdateTask(taskID, "COMPLETED", &reportText, nil); err != nil {
+	if err := db.UpdateTask(t.Context(), taskID, "COMPLETED", &reportText, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -223,7 +268,7 @@ func TestShowCmd(t *testing.T) {
 func TestListCmd(t *testing.T) {
 	setupCmdTestEnv(t)
 
-	_, err := db.SaveTask("list query 1", "model-1", nil, nil)
+	_, err := db.SaveTask(t.Context(), "list query 1", "model-1", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

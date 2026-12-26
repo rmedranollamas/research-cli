@@ -1,11 +1,12 @@
 package config
 
 import (
+	"bufio"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/joho/godotenv"
 )
 
 var (
@@ -49,7 +50,10 @@ func Load() {
 		}
 	}
 
-	cwd, _ := os.Getwd()
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
+	}
 	WorkspaceDir = getEnv("RESEARCH_WORKSPACE", cwd)
 }
 
@@ -63,7 +67,11 @@ func loadDotenv(dotenvPath string) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			warnConfigf("failed to close %s: %v", dotenvPath, err)
+		}
+	}()
 
 	fInfo, err := f.Stat()
 	if err != nil || !fInfo.Mode().IsRegular() || !os.SameFile(fInfo, lstatInfo) {
@@ -71,17 +79,115 @@ func loadDotenv(dotenvPath string) {
 	}
 
 	// Attempt to set permissions to 0600 directly on the file descriptor to avoid TOCTOU/symlink races
-	_ = f.Chmod(0600)
+	if err := f.Chmod(0600); err != nil {
+		warnConfigf("failed to chmod %s: %v", dotenvPath, err)
+	}
 
-	envMap, err := godotenv.Parse(f)
+	envMap, err := parseDotenv(f)
 	if err != nil {
 		return
 	}
 
 	for k, v := range envMap {
 		if _, exists := os.LookupEnv(k); !exists {
-			_ = os.Setenv(k, v)
+			if err := os.Setenv(k, v); err != nil {
+				warnConfigf("failed to set env var %s: %v", k, err)
+			}
 		}
+	}
+}
+
+func parseDotenv(r io.Reader) (map[string]string, error) {
+	envMap := make(map[string]string)
+	scanner := bufio.NewScanner(r)
+	firstLine := true
+	for scanner.Scan() {
+		line := scanner.Text()
+		if firstLine {
+			line = strings.TrimPrefix(line, "\uFEFF")
+			firstLine = false
+		}
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "export ") || strings.HasPrefix(line, "export\t") {
+			line = strings.TrimSpace(line[len("export"):])
+		}
+		key, rawVal, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		envMap[key] = parseDotenvValue(rawVal)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return envMap, nil
+}
+
+func parseDotenvValue(raw string) string {
+	val := strings.TrimLeft(raw, " \t")
+	if val == "" {
+		return ""
+	}
+	if val[0] == '"' {
+		var b strings.Builder
+		escaped := false
+		for i := 1; i < len(val); i++ {
+			c := val[i]
+			if escaped {
+				switch c {
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				case 't':
+					b.WriteByte('\t')
+				case '"', '\\':
+					b.WriteByte(c)
+				default:
+					b.WriteByte('\\')
+					b.WriteByte(c)
+				}
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				return b.String()
+			}
+			b.WriteByte(c)
+		}
+		if escaped {
+			b.WriteByte('\\')
+		}
+		return b.String()
+	}
+	if val[0] == '\'' {
+		if end := strings.IndexByte(val[1:], '\''); end >= 0 {
+			return val[1 : 1+end]
+		}
+		return val[1:]
+	}
+	for i := 0; i < len(val); i++ {
+		if val[i] == '#' && i > 0 && (val[i-1] == ' ' || val[i-1] == '\t') {
+			return strings.TrimSpace(val[:i])
+		}
+	}
+	return strings.TrimSpace(val)
+}
+
+func warnConfigf(format string, args ...any) {
+	if _, err := fmt.Fprintf(os.Stderr, "Warning: "+format+"\n", args...); err != nil {
+		return
 	}
 }
 

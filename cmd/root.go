@@ -21,8 +21,11 @@ and multimodal interactions, supporting streaming, polling, and local state mana
 		config.Load()
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		version, _ := cmd.Flags().GetBool("version")
-		if version {
+		showVersion, err := cmd.Flags().GetBool("version")
+		if err != nil {
+			return err
+		}
+		if showVersion {
 			fmt.Printf("research-cli %s\n", getVersionString())
 			return nil
 		}
@@ -35,7 +38,9 @@ and multimodal interactions, supporting streaming, polling, and local state mana
 
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if _, printErr := fmt.Fprintln(os.Stderr, err); printErr != nil {
+			os.Exit(1)
+		}
 		os.Exit(1)
 	}
 }
@@ -45,13 +50,14 @@ func init() {
 }
 
 func runDefaultQuery(cmd *cobra.Command, query string) error {
-	a, err := newAgentFromConfig()
+	ctx := cmd.Context()
+	a, err := newAgentFromConfig(ctx)
 	if err != nil {
 		return err
 	}
 
 	ui.PrintPanel("Deep Research Starting", query, config.DefaultModel)
-	report, err := a.RunResearch(cmd.Context(), query, config.DefaultModel, "", nil, nil, true, "", false, false, false)
+	report, err := a.RunResearch(ctx, query, config.DefaultModel, "", nil, nil, true, "", false, false, false)
 	if err != nil {
 		return err
 	}
