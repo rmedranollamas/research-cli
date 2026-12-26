@@ -11,7 +11,7 @@ import (
 func TestLoadAppliesEnvironmentOverrides(t *testing.T) {
 	configDir := t.TempDir()
 	workspace := t.TempDir()
-	dbPath := filepath.Join(t.TempDir(), "history.db")
+	dbPath := filepath.Join(t.TempDir(), "history.json")
 
 	t.Setenv("RESEARCH_CONFIG_DIR", configDir)
 	t.Setenv("RESEARCH_DB_PATH", dbPath)
@@ -52,7 +52,7 @@ func TestLoadReadsDotenv(t *testing.T) {
 	}
 
 	t.Setenv("RESEARCH_CONFIG_DIR", configDir)
-	t.Setenv("RESEARCH_DB_PATH", filepath.Join(t.TempDir(), "history.db"))
+	t.Setenv("RESEARCH_DB_PATH", filepath.Join(t.TempDir(), "history.json"))
 	t.Setenv("RESEARCH_WORKSPACE", t.TempDir())
 	t.Setenv("RESEARCH_MODEL", "")
 	if err := os.Unsetenv("RESEARCH_MODEL"); err != nil {
@@ -88,7 +88,7 @@ func TestLoadRejectsSymlinkDotenv(t *testing.T) {
 	}
 
 	t.Setenv("RESEARCH_CONFIG_DIR", configDir)
-	t.Setenv("RESEARCH_DB_PATH", filepath.Join(t.TempDir(), "history.db"))
+	t.Setenv("RESEARCH_DB_PATH", filepath.Join(t.TempDir(), "history.json"))
 	t.Setenv("RESEARCH_WORKSPACE", t.TempDir())
 	if err := os.Unsetenv("RESEARCH_MODEL"); err != nil {
 		t.Fatal(err)

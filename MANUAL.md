@@ -1,6 +1,6 @@
 # Research CLI Manual
 
-Research CLI is a Go-based terminal tool for Gemini Deep Research, fast grounded search, image generation, and local task history through SQLite.
+Research CLI is a Go-based terminal tool for Gemini Deep Research, fast grounded search, image generation, and local JSON task history.
 
 ## Prerequisites
 
@@ -43,7 +43,7 @@ go build -o research .
 
 - `RESEARCH_GEMINI_API_KEY`: required Gemini API key.
 - `RESEARCH_MODEL`: default Deep Research agent for `run`.
-- `RESEARCH_DB_PATH`: SQLite history database path. Defaults to `~/.research-cli/history.db`.
+- `RESEARCH_DB_PATH`: local task history JSON file path. Defaults to `~/.research-cli/history.json`.
 - `RESEARCH_CONFIG_DIR`: configuration directory. Defaults to `~/.research-cli`.
 - `RESEARCH_WORKSPACE`: output workspace. Defaults to the current directory.
 - `RESEARCH_POLL_INTERVAL`: maximum polling interval in seconds. Defaults to `10`.
@@ -94,7 +94,7 @@ research list
 research show <task_id>
 ```
 
-The CLI stores task history in SQLite and sets restrictive file permissions on the database.
+The CLI stores task history in a local JSON file (`~/.research-cli/history.json` by default) and sets restrictive `0600` file permissions on it.
 
 ## Development
 

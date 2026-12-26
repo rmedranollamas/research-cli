@@ -32,8 +32,8 @@ var showCmd = &cobra.Command{
 		fmt.Printf("Query: %s\n", task.Query)
 		fmt.Printf("Status: %s\n", task.Status)
 
-		if task.Report.Valid && task.Report.String != "" {
-			ui.PrintReport(task.Report.String)
+		if task.Report != "" {
+			ui.PrintReport(task.Report)
 			output, err := cmd.Flags().GetString("output")
 			if err != nil {
 				return err
@@ -42,7 +42,7 @@ var showCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			if err := saveReportIfRequested(task.Report.String, output, force); err != nil {
+			if err := saveReportIfRequested(task.Report, output, force); err != nil {
 				return err
 			}
 		} else {

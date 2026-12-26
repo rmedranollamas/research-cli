@@ -34,7 +34,7 @@ func Load() {
 	dotenvPath := filepath.Join(ConfigDir, ".env")
 	loadDotenv(dotenvPath)
 
-	DbPath = getEnv("RESEARCH_DB_PATH", filepath.Join(ConfigDir, "history.db"))
+	DbPath = getEnv("RESEARCH_DB_PATH", filepath.Join(ConfigDir, "history.json"))
 	DefaultModel = getEnv("RESEARCH_MODEL", DefaultModelFallback)
 	GeminiApiBaseUrl = getEnv("GEMINI_API_BASE_URL", "")
 

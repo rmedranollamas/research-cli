@@ -33,7 +33,7 @@ var listCmd = &cobra.Command{
 		}
 		for _, t := range tasks {
 			query := truncateRunes(t.Query, 50)
-			if _, err := fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", t.ID, query, t.Status, t.CreatedAt, t.InteractionID.String); err != nil {
+			if _, err := fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", t.ID, query, t.Status, t.CreatedAt, t.InteractionID); err != nil {
 				return err
 			}
 		}

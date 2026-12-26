@@ -22,7 +22,7 @@ func resetDBForAgentTest(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldDBPath := config.DbPath
-	config.DbPath = filepath.Join(t.TempDir(), "history.db")
+	config.DbPath = filepath.Join(t.TempDir(), "history.json")
 	t.Cleanup(func() {
 		if err := db.ResetDBForTesting(); err != nil {
 			t.Errorf("failed to reset database: %v", err)

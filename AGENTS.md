@@ -16,7 +16,7 @@
 - Fast search uses `gemini-3-flash-preview`.
 - Image generation uses `gemini-3-pro-image-preview`.
 - Long-running interactions stream over SSE, then fall back to polling if the stream ends before a report is available. The existing v1alpha Interactions SSE/polling implementation lives in `internal/agent/researcher.go` and must not be extended with raw untyped REST maps.
-- Local task history is stored in SQLite at `~/.research-cli/history.db` by default.
+- Local task history is stored as JSON at `~/.research-cli/history.json` by default.
 
 ## Gemini CLI Extension
 
@@ -31,7 +31,7 @@
 - Custom remote API base URLs must use HTTPS. HTTP is accepted only for real loopback hosts.
 - Workspace path validation rejects parent traversal and symlink output overwrites.
 - Untrusted streamed model text is stripped of terminal control sequences before printing.
-- The SQLite history database is created with `0600` permissions.
+- The local history file is created with `0600` permissions.
 
 ## Development
 

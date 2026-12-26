@@ -58,7 +58,7 @@ func setupCmdTestEnv(t *testing.T) (*httptest.Server, string, string) {
 	}
 
 	workspace := t.TempDir()
-	dbPath := filepath.Join(t.TempDir(), "history.db")
+	dbPath := filepath.Join(t.TempDir(), "history.json")
 
 	oldWorkspace := config.WorkspaceDir
 	oldDBPath := config.DbPath
