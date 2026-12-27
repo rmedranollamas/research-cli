@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,8 +53,15 @@ func (a *ResearchAgent) uploadFile(ctx context.Context, path string) (string, er
 		return "", err
 	}
 
-	if _, err := os.Stat(validatedPath); os.IsNotExist(err) {
-		return "", fmt.Errorf("file not found: %s", path)
+	if _, err := os.Stat(validatedPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("file not found: %s", path)
+		}
+		return "", err
+	}
+
+	if a.client == nil || a.client.Files == nil {
+		return "", fmt.Errorf("gemini client is not initialized")
 	}
 
 	filename := filepath.Base(validatedPath)
@@ -62,6 +70,9 @@ func (a *ResearchAgent) uploadFile(ctx context.Context, path string) (string, er
 	file, err := a.client.Files.UploadFromPath(ctx, validatedPath, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to upload %s: %w", filename, err)
+	}
+	if file == nil {
+		return "", fmt.Errorf("upload returned empty file response for %s", filename)
 	}
 
 	fmt.Printf("Processing %s...\n", filename)
@@ -76,12 +87,17 @@ func (a *ResearchAgent) uploadFile(ctx context.Context, path string) (string, er
 		if err != nil {
 			return "", fmt.Errorf("failed to get file status: %w", err)
 		}
+		if f == nil {
+			return "", fmt.Errorf("file status returned empty response for %s", filename)
+		}
 
-		if f.State == genai.FileStateActive {
+		switch f.State {
+		case genai.FileStateActive:
 			fmt.Printf("Uploaded %s\n", filename)
 			return f.URI, nil
-		} else if f.State == genai.FileStateFailed {
+		case genai.FileStateFailed:
 			return "", fmt.Errorf("file processing failed with state: %v", f.State)
+		default:
 		}
 
 		timer.Reset(2 * time.Second)

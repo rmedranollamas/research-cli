@@ -18,8 +18,10 @@ type ResearchAgent struct {
 	httpClient *http.Client
 }
 
-func NewResearchAgent(apiKey string, baseURL string) (*ResearchAgent, error) {
-	ctx := context.Background()
+func NewResearchAgent(ctx context.Context, apiKey string, baseURL string) (*ResearchAgent, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("context must not be nil")
+	}
 
 	httpClient := &http.Client{}
 

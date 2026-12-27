@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,7 +65,7 @@ func (a *ResearchAgent) RunResearch(ctx context.Context, query string, modelID s
 	if parentID != "" {
 		pID = &parentID
 	}
-	taskID, err := db.SaveTask(query, modelID, nil, pID)
+	taskID, err := db.SaveTask(ctx, query, modelID, nil, pID)
 	if err != nil {
 		return "", err
 	}
@@ -120,7 +121,7 @@ func (a *ResearchAgent) RunSearch(ctx context.Context, query string, modelID str
 	if parentID != "" {
 		pID = &parentID
 	}
-	taskID, err := db.SaveTask(query, modelID, nil, pID)
+	taskID, err := db.SaveTask(ctx, query, modelID, nil, pID)
 	if err != nil {
 		return "", err
 	}
@@ -144,7 +145,11 @@ func (a *ResearchAgent) GetStatus(ctx context.Context, interactionID string) (st
 	return a.pollInteraction(ctx, interactionID)
 }
 
-func (a *ResearchAgent) GenerateImage(ctx context.Context, prompt string, outputPath string, modelID string, force bool) error {
+func (a *ResearchAgent) GenerateImage(ctx context.Context, prompt string, outputPath string, modelID string, force bool) (retErr error) {
+	if a.httpClient == nil {
+		return fmt.Errorf("http client is not initialized")
+	}
+
 	reqBody := InteractionRequest{
 		Model:              modelID,
 		Input:              prompt,
@@ -168,10 +173,17 @@ func (a *ResearchAgent) GenerateImage(ctx context.Context, prompt string, output
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return fmt.Errorf("API request failed with status %d (failed to read response body: %w)", resp.StatusCode, readErr)
+		}
 		return fmt.Errorf("API request failed with status %d: %s", resp.StatusCode, string(body))
 	}
 
@@ -219,7 +231,11 @@ func (a *ResearchAgent) getTools(useSearch bool, useURLs bool) []interface{} {
 	return tools
 }
 
-func (a *ResearchAgent) streamInteraction(ctx context.Context, taskID int64, body InteractionRequest, verbose bool) (string, error) {
+func (a *ResearchAgent) streamInteraction(ctx context.Context, taskID int64, body InteractionRequest, verbose bool) (report string, retErr error) {
+	if a.httpClient == nil {
+		return "", fmt.Errorf("http client is not initialized")
+	}
+
 	jsonBody, err := json.Marshal(body)
 	if err != nil {
 		return "", err
@@ -238,11 +254,18 @@ func (a *ResearchAgent) streamInteraction(ctx context.Context, taskID int64, bod
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, closeErr)
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("API request failed with status %d: %s", resp.StatusCode, string(body))
+		respBody, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return "", fmt.Errorf("API request failed with status %d (failed to read response body: %w)", resp.StatusCode, readErr)
+		}
+		return "", fmt.Errorf("API request failed with status %d: %s", resp.StatusCode, string(respBody))
 	}
 
 	reader := bufio.NewReader(resp.Body)
@@ -252,41 +275,45 @@ func (a *ResearchAgent) streamInteraction(ctx context.Context, taskID int64, bod
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				// Handle the last line if it doesn't end with a newline
 				if line != "" {
-					processSSELine(line, &interactionID, &reportParts, taskID, verbose)
+					processSSELine(ctx, line, &interactionID, &reportParts, taskID, verbose)
 				}
 				break
 			}
 			return "", err
 		}
 
-		processSSELine(line, &interactionID, &reportParts, taskID, verbose)
+		processSSELine(ctx, line, &interactionID, &reportParts, taskID, verbose)
 	}
 
 	fmt.Println()
 
-	report := strings.Join(reportParts, "")
+	report = strings.Join(reportParts, "")
 	if report == "" && interactionID != "" {
 		// Fallback to polling
 		report, err = a.pollInteraction(ctx, interactionID)
 		if err != nil {
-			warnUpdateTask(taskID, "FAILED", nil, nil)
+			warnUpdateTask(ctx, taskID, "FAILED", nil, nil)
 			return "", err
 		}
 	}
 
 	if report != "" {
-		warnUpdateTask(taskID, "COMPLETED", &report, &interactionID)
+		warnUpdateTask(ctx, taskID, "COMPLETED", &report, &interactionID)
 		return report, nil
 	}
 
-	warnUpdateTask(taskID, "FAILED", nil, nil)
+	warnUpdateTask(ctx, taskID, "FAILED", nil, nil)
 	return "", fmt.Errorf("no content received")
 }
 
 func (a *ResearchAgent) pollInteraction(ctx context.Context, interactionID string) (string, error) {
+	if a.httpClient == nil {
+		return "", fmt.Errorf("http client is not initialized")
+	}
+
 	fmt.Printf("Polling interaction %s...\n", interactionID)
 	interval := 1.0
 	maxInterval := config.PollIntervalDefault
@@ -305,8 +332,11 @@ func (a *ResearchAgent) pollInteraction(ctx context.Context, interactionID strin
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
+			closeErr := resp.Body.Close()
 			if resp.StatusCode >= 500 {
+				if closeErr != nil {
+					warnf("Warning: failed to close polling response body: %v\n", closeErr)
+				}
 				select {
 				case <-ctx.Done():
 					return "", ctx.Err()
@@ -315,7 +345,7 @@ func (a *ResearchAgent) pollInteraction(ctx context.Context, interactionID strin
 				interval = min(interval*1.5, maxInterval)
 				continue
 			}
-			return "", fmt.Errorf("polling failed with status %d", resp.StatusCode)
+			return "", errors.Join(fmt.Errorf("polling failed with status %d", resp.StatusCode), closeErr)
 		}
 
 		var result struct {
@@ -328,14 +358,15 @@ func (a *ResearchAgent) pollInteraction(ctx context.Context, interactionID strin
 			} `json:"response"`
 			Error string `json:"error"`
 		}
-		err = json.NewDecoder(resp.Body).Decode(&result)
-		resp.Body.Close()
-		if err != nil {
-			return "", err
+		decodeErr := json.NewDecoder(resp.Body).Decode(&result)
+		closeErr := resp.Body.Close()
+		if decodeErr != nil || closeErr != nil {
+			return "", errors.Join(decodeErr, closeErr)
 		}
 
 		status := strings.ToUpper(result.Status)
-		if status == "COMPLETED" {
+		switch status {
+		case "COMPLETED":
 			var reportParts []string
 			for _, o := range result.Outputs {
 				if o.Text != "" {
@@ -346,8 +377,9 @@ func (a *ResearchAgent) pollInteraction(ctx context.Context, interactionID strin
 				reportParts = append(reportParts, result.Response.Text)
 			}
 			return strings.Join(reportParts, ""), nil
-		} else if status == "FAILED" || status == "CANCELLED" {
+		case "FAILED", "CANCELLED":
 			return "", fmt.Errorf("interaction %s: %s", status, result.Error)
+		default:
 		}
 
 		select {
@@ -371,7 +403,7 @@ func (a *ResearchAgent) apiURL(path string) string {
 	return base + path
 }
 
-func processSSELine(line string, interactionID *string, reportParts *[]string, taskID int64, verbose bool) {
+func processSSELine(ctx context.Context, line string, interactionID *string, reportParts *[]string, taskID int64, verbose bool) {
 	line = strings.TrimSpace(line)
 	if line == "" || !strings.HasPrefix(line, "data: ") {
 		return
@@ -380,13 +412,13 @@ func processSSELine(line string, interactionID *string, reportParts *[]string, t
 	data := strings.TrimPrefix(line, "data: ")
 	var event InteractionResponse
 	if err := json.Unmarshal([]byte(data), &event); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to parse SSE data: %v\n", err)
+		warnf("Warning: failed to parse SSE data: %v\n", err)
 		return
 	}
 
 	if event.Interaction.ID != "" && *interactionID == "" {
 		*interactionID = event.Interaction.ID
-		warnUpdateTask(taskID, "IN_PROGRESS", nil, interactionID)
+		warnUpdateTask(ctx, taskID, "IN_PROGRESS", nil, interactionID)
 		fmt.Printf("Interaction ID: %s\n", *interactionID)
 	}
 
@@ -476,8 +508,14 @@ func sanitizeTerminalText(text string) string {
 	return builder.String()
 }
 
-func warnUpdateTask(taskID int64, status string, report, interactionID *string) {
-	if err := db.UpdateTask(taskID, status, report, interactionID); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to update task %d to %s: %v\n", taskID, status, err)
+func warnUpdateTask(ctx context.Context, taskID int64, status string, report, interactionID *string) {
+	if err := db.UpdateTask(ctx, taskID, status, report, interactionID); err != nil {
+		warnf("Warning: failed to update task %d to %s: %v\n", taskID, status, err)
+	}
+}
+
+func warnf(format string, args ...any) {
+	if _, err := fmt.Fprintf(os.Stderr, format, args...); err != nil {
+		return
 	}
 }

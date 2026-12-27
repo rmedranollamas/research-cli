@@ -12,12 +12,12 @@ var statusCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		id := args[0]
 
-		a, err := newAgentFromConfig()
+		ctx := cmd.Context()
+		a, err := newAgentFromConfig(ctx)
 		if err != nil {
 			return err
 		}
 
-		ctx := cmd.Context()
 		report, err := a.GetStatus(ctx, id)
 		if err != nil {
 			return err
@@ -25,8 +25,14 @@ var statusCmd = &cobra.Command{
 
 		ui.PrintReport(report)
 
-		output, _ := cmd.Flags().GetString("output")
-		force, _ := cmd.Flags().GetBool("force")
+		output, err := cmd.Flags().GetString("output")
+		if err != nil {
+			return err
+		}
+		force, err := cmd.Flags().GetBool("force")
+		if err != nil {
+			return err
+		}
 		return saveReportIfRequested(report, output, force)
 	},
 }

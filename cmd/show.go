@@ -19,7 +19,7 @@ var showCmd = &cobra.Command{
 			return fmt.Errorf("invalid task ID: %s", args[0])
 		}
 
-		task, err := db.GetTask(taskID)
+		task, err := db.GetTask(cmd.Context(), taskID)
 		if err != nil {
 			return err
 		}
@@ -32,11 +32,17 @@ var showCmd = &cobra.Command{
 		fmt.Printf("Query: %s\n", task.Query)
 		fmt.Printf("Status: %s\n", task.Status)
 
-		if task.Report.Valid && task.Report.String != "" {
-			ui.PrintReport(task.Report.String)
-			output, _ := cmd.Flags().GetString("output")
-			force, _ := cmd.Flags().GetBool("force")
-			if err := saveReportIfRequested(task.Report.String, output, force); err != nil {
+		if task.Report != "" {
+			ui.PrintReport(task.Report)
+			output, err := cmd.Flags().GetString("output")
+			if err != nil {
+				return err
+			}
+			force, err := cmd.Flags().GetBool("force")
+			if err != nil {
+				return err
+			}
+			if err := saveReportIfRequested(task.Report, output, force); err != nil {
 				return err
 			}
 		} else {

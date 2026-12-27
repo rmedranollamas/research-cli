@@ -2,14 +2,21 @@
 
 `research-cli` is a Go CLI for Gemini Deep Research and multimodal interactions.
 
+## Mandatory Engineering Rules
+
+- **SDK & CLI Standards**: Use `google.golang.org/genai` exclusively for all Gemini API calls (never legacy `generative-ai-go` or raw untyped REST maps) and `github.com/spf13/cobra` for CLI commands/flags.
+- **Error & Nil Safety**: Never ignore returned errors (`_ = ...` is forbidden). Always propagate `context.Context` from Cobra commands (`cmd.Context()`) into Gemini SDK calls (and HTTP/DB operations). Validate pointer fields on Gemini response candidates/parts and SDK response objects before dereferencing.
+- **Testing Standard**: Every new CLI subcommand or Gemini client method must include table-driven unit tests mocking the Gemini boundary or HTTP transport—never hit live Gemini endpoints in unit tests.
+- **Definition of Done**: Before completing any task or opening a PR, run `make verify` and resolve all compiler, linter (`golangci-lint`), `nilaway`, and `-race` (`-shuffle=on`) test failures.
+
 ## Architecture
 
 - Deep Research uses `deep-research-preview-04-2026` through the Gemini v1alpha Interactions API.
 - Max Deep Research can be selected with `deep-research-max-preview-04-2026`.
 - Fast search uses `gemini-3-flash-preview`.
 - Image generation uses `gemini-3-pro-image-preview`.
-- Long-running interactions stream over SSE, then fall back to polling if the stream ends before a report is available.
-- Local task history is stored in SQLite at `~/.research-cli/history.db` by default.
+- Long-running interactions stream over SSE, then fall back to polling if the stream ends before a report is available. The existing v1alpha Interactions SSE/polling implementation lives in `internal/agent/researcher.go` and must not be extended with raw untyped REST maps.
+- Local task history is stored as JSON at `~/.research-cli/history.json` by default.
 
 ## Gemini CLI Extension
 
@@ -24,17 +31,19 @@
 - Custom remote API base URLs must use HTTPS. HTTP is accepted only for real loopback hosts.
 - Workspace path validation rejects parent traversal and symlink output overwrites.
 - Untrusted streamed model text is stripped of terminal control sequences before printing.
-- The SQLite history database is created with `0600` permissions.
+- The local history file is created with `0600` permissions.
 
 ## Development
 
 ```bash
-go test ./...
-go vet ./...
+make verify
 go build ./...
 ```
 
-The workspace has used Go `1.26.3`. Keep the `go` directive in `go.mod` aligned
+`make verify` runs `go vet ./...`, `golangci-lint run ./...`, `nilaway`, and
+`go test -race -shuffle=on ./...`.
+
+The workspace has used Go `1.27.5`. Keep the `go` directive in `go.mod` aligned
 with the intended release toolchain; the release workflow uses
 `actions/setup-go` with `go-version-file: go.mod`.
 
@@ -58,8 +67,7 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds Go binarie
    git status
    git pull
    gofmt -l .
-   go vet ./...
-   go test ./...
+   make verify
    ```
 
 1. **Version bump**:

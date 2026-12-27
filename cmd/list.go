@@ -13,8 +13,11 @@ var listCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List recent research tasks",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		limit, _ := cmd.Flags().GetInt("limit")
-		tasks, err := db.GetRecentTasks(limit)
+		limit, err := cmd.Flags().GetInt("limit")
+		if err != nil {
+			return err
+		}
+		tasks, err := db.GetRecentTasks(cmd.Context(), limit)
 		if err != nil {
 			return err
 		}
@@ -25,13 +28,16 @@ var listCmd = &cobra.Command{
 		}
 
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tQUERY\tSTATUS\tCREATED AT\tINTERACTION ID")
+		if _, err := fmt.Fprintln(w, "ID\tQUERY\tSTATUS\tCREATED AT\tINTERACTION ID"); err != nil {
+			return err
+		}
 		for _, t := range tasks {
 			query := truncateRunes(t.Query, 50)
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", t.ID, query, t.Status, t.CreatedAt, t.InteractionID.String)
+			if _, err := fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", t.ID, query, t.Status, t.CreatedAt, t.InteractionID); err != nil {
+				return err
+			}
 		}
-		w.Flush()
-		return nil
+		return w.Flush()
 	},
 }
 

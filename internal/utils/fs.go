@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ func SanitizePath(path string) string {
 }
 
 // SaveToFile securely saves data to a file.
-func SaveToFile(data []byte, outputPath string, force bool) error {
+func SaveToFile(data []byte, outputPath string, force bool) (retErr error) {
 	validatedPath, err := ValidatePath(outputPath)
 	if err != nil {
 		return err
@@ -79,12 +80,16 @@ func SaveToFile(data []byte, outputPath string, force bool) error {
 
 	f, err := openOutputFile(validatedPath, force)
 	if err != nil {
-		if os.IsExist(err) {
+		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("output file %s already exists. Use --force to overwrite", SanitizePath(validatedPath))
 		}
 		return err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); retErr == nil && closeErr != nil {
+			retErr = closeErr
+		}
+	}()
 
 	_, err = f.Write(data)
 	return err

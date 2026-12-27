@@ -50,7 +50,7 @@ Key commands:
 
 - `RESEARCH_GEMINI_API_KEY`: required Gemini API key.
 - `RESEARCH_MODEL`: default Deep Research agent for `run`.
-- `RESEARCH_DB_PATH`: SQLite history database path. Defaults to `~/.research-cli/history.db`.
+- `RESEARCH_DB_PATH`: local task history JSON file path. Defaults to `~/.research-cli/history.json`.
 - `RESEARCH_WORKSPACE`: workspace for outputs. Defaults to the current directory.
 - `RESEARCH_POLL_INTERVAL`: maximum polling interval in seconds. Defaults to `10`.
 - `RESEARCH_MCP_SERVERS`: comma-separated remote MCP server URLs.

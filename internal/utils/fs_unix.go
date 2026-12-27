@@ -3,6 +3,7 @@
 package utils
 
 import (
+	"fmt"
 	"os"
 	"syscall"
 )
@@ -20,5 +21,9 @@ func openOutputFile(path string, force bool) (*os.File, error) {
 		return nil, err
 	}
 
-	return os.NewFile(uintptr(fd), path), nil
+	f := os.NewFile(uintptr(fd), path)
+	if f == nil {
+		return nil, fmt.Errorf("failed to open file descriptor for %s", SanitizePath(path))
+	}
+	return f, nil
 }

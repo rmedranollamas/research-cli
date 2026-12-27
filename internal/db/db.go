@@ -1,209 +1,328 @@
 package db
 
 import (
-	"database/sql"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/research-cli/internal/config"
-	_ "modernc.org/sqlite"
 )
 
-var (
-	db     *sql.DB
-	dbOnce sync.Once
-)
+const timestampLayout = "2006-01-02 15:04:05"
+
+var storeMu sync.Mutex
 
 type Task struct {
-	ID            int64
-	InteractionID sql.NullString
-	ParentID      sql.NullString
-	Query         string
-	Model         string
-	Status        string
-	Report        sql.NullString
-	CreatedAt     string
+	ID            int64  `json:"id"`
+	InteractionID string `json:"interaction_id,omitempty"`
+	ParentID      string `json:"parent_id,omitempty"`
+	Query         string `json:"query"`
+	Model         string `json:"model"`
+	Status        string `json:"status"`
+	Report        string `json:"report,omitempty"`
+	CreatedAt     string `json:"created_at"`
 }
 
-func ResetDBForTesting() {
-	if db != nil {
-		_ = db.Close()
+type storeData struct {
+	NextID int64  `json:"next_id"`
+	Tasks  []Task `json:"tasks"`
+}
+
+func ResetDBForTesting() error {
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	return nil
+}
+
+func EnsureStore(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	db = nil
-	dbOnce = sync.Once{}
+
+	storeMu.Lock()
+	defer storeMu.Unlock()
+
+	return ensureStoreLocked(config.DbPath)
 }
 
-func GetDB() (*sql.DB, error) {
-	var err error
-	dbOnce.Do(func() {
-		dbPath := config.DbPath
-		dbDir := filepath.Dir(dbPath)
+func ensureStoreLocked(dbPath string) error {
+	if dbPath == "" {
+		return fmt.Errorf("history file path must not be empty")
+	}
 
-		if dbDir != "" {
-			_, statErr := os.Stat(dbDir)
-			if os.IsNotExist(statErr) {
-				err = os.MkdirAll(dbDir, 0700)
-				if err != nil {
-					return
-				}
-			} else if statErr != nil {
-				err = statErr
-				return
-			} else {
-				// Secure TOCTOU fallback using os package
-				f, openErr := os.Open(dbDir)
-				if openErr != nil {
-					err = openErr
-					return
-				}
-				if chmodErr := f.Chmod(0700); chmodErr != nil {
-					_ = f.Close()
-					err = chmodErr
-					return
-				}
-				if closeErr := f.Close(); closeErr != nil {
-					err = closeErr
-					return
-				}
+	dbDir := filepath.Dir(dbPath)
+	if dbDir != "" {
+		_, statErr := os.Stat(dbDir)
+		if errors.Is(statErr, os.ErrNotExist) {
+			if err := os.MkdirAll(dbDir, 0700); err != nil {
+				return err
+			}
+		} else if statErr != nil {
+			return statErr
+		} else {
+			// Secure TOCTOU fallback using os package
+			f, openErr := os.Open(dbDir)
+			if openErr != nil {
+				return openErr
+			}
+			if chmodErr := f.Chmod(0700); chmodErr != nil {
+				return errors.Join(chmodErr, f.Close())
+			}
+			if closeErr := f.Close(); closeErr != nil {
+				return closeErr
 			}
 		}
+	}
 
-		db, err = sql.Open("sqlite", dbPath)
-		if err != nil {
-			return
-		}
+	info, err := os.Lstat(dbPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return saveStoreLocked(dbPath, &storeData{NextID: 1})
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("history file %s is not a regular file", dbPath)
+	}
 
-		if err = db.Ping(); err != nil {
-			return
-		}
+	return os.Chmod(dbPath, 0600)
+}
 
-		var info os.FileInfo
-		if info, err = os.Lstat(dbPath); err != nil {
-			return
-		}
-		if !info.Mode().IsRegular() {
-			err = fmt.Errorf("database file %s is not a regular file", dbPath)
-			return
-		}
+func loadStoreLocked(dbPath string) (*storeData, error) {
+	if err := ensureStoreLocked(dbPath); err != nil {
+		return nil, err
+	}
 
-		if err = os.Chmod(dbPath, 0600); err != nil {
-			return
-		}
+	raw, err := os.ReadFile(dbPath)
+	if err != nil {
+		return nil, err
+	}
 
-		if err = initSchema(db); err != nil {
-			return
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return &storeData{NextID: 1}, nil
+	}
+
+	var data storeData
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, fmt.Errorf("failed to parse history file %s: %w", dbPath, err)
+	}
+
+	minNextID := int64(1)
+	for _, t := range data.Tasks {
+		if t.ID >= minNextID {
+			minNextID = t.ID + 1
 		}
+	}
+	if data.NextID < minNextID {
+		data.NextID = minNextID
+	}
+
+	return &data, nil
+}
+
+func saveStoreLocked(dbPath string, data *storeData) error {
+	payload, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return err
+	}
+	payload = append(payload, '\n')
+
+	dbDir := filepath.Dir(dbPath)
+	tmp, err := os.CreateTemp(dbDir, ".history-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+
+	cleanup := func(cause error) error {
+		if rmErr := os.Remove(tmpPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return errors.Join(cause, rmErr)
+		}
+		return cause
+	}
+
+	if err := tmp.Chmod(0600); err != nil {
+		return cleanup(errors.Join(err, tmp.Close()))
+	}
+	if _, err := tmp.Write(payload); err != nil {
+		return cleanup(errors.Join(err, tmp.Close()))
+	}
+	if err := tmp.Sync(); err != nil {
+		return cleanup(errors.Join(err, tmp.Close()))
+	}
+	if err := tmp.Close(); err != nil {
+		return cleanup(err)
+	}
+
+	info, err := os.Lstat(dbPath)
+	if err == nil && !info.Mode().IsRegular() {
+		return cleanup(fmt.Errorf("history file %s is not a regular file", dbPath))
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return cleanup(err)
+	}
+
+	if err := os.Rename(tmpPath, dbPath); err != nil {
+		return cleanup(err)
+	}
+	return nil
+}
+
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func checkUniqueInteractionID(tasks []Task, interactionID string, excludeID int64) error {
+	if interactionID == "" {
+		return nil
+	}
+	for _, t := range tasks {
+		if t.ID != excludeID && t.InteractionID == interactionID {
+			return fmt.Errorf("duplicate interaction_id: %s", interactionID)
+		}
+	}
+	return nil
+}
+
+func SaveTask(ctx context.Context, query, model string, interactionID, parentID *string) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	storeMu.Lock()
+	defer storeMu.Unlock()
+
+	dbPath := config.DbPath
+	data, err := loadStoreLocked(dbPath)
+	if err != nil {
+		return 0, err
+	}
+
+	interID := derefString(interactionID)
+	if err := checkUniqueInteractionID(data.Tasks, interID, 0); err != nil {
+		return 0, err
+	}
+
+	id := data.NextID
+	data.NextID++
+
+	data.Tasks = append(data.Tasks, Task{
+		ID:            id,
+		InteractionID: interID,
+		ParentID:      derefString(parentID),
+		Query:         query,
+		Model:         model,
+		Status:        "PENDING",
+		CreatedAt:     time.Now().UTC().Format(timestampLayout),
 	})
 
-	return db, err
+	if err := saveStoreLocked(dbPath, data); err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
-func initSchema(db *sql.DB) error {
-	_, err := db.Exec(`
-		CREATE TABLE IF NOT EXISTS research_tasks (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			interaction_id TEXT UNIQUE, 
-			parent_id TEXT,
-			query TEXT,
-			model TEXT,
-			status TEXT,
-			report TEXT,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)
-	`)
+func UpdateTask(ctx context.Context, taskID int64, status string, report, interactionID *string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	storeMu.Lock()
+	defer storeMu.Unlock()
+
+	dbPath := config.DbPath
+	data, err := loadStoreLocked(dbPath)
 	if err != nil {
 		return err
 	}
 
-	_, err = db.Exec("CREATE INDEX IF NOT EXISTS idx_research_tasks_created_at ON research_tasks (created_at)")
-	return err
-}
-
-func SaveTask(query, model string, interactionID, parentID *string) (int64, error) {
-	conn, err := GetDB()
-	if err != nil {
-		return 0, err
+	idx := -1
+	for i := range data.Tasks {
+		if data.Tasks[i].ID == taskID {
+			idx = i
+			break
+		}
 	}
-
-	res, err := conn.Exec(
-		"INSERT INTO research_tasks (query, model, interaction_id, status, parent_id) VALUES (?, ?, ?, ?, ?)",
-		query, model, interactionID, "PENDING", parentID,
-	)
-	if err != nil {
-		return 0, err
-	}
-
-	return res.LastInsertId()
-}
-
-func UpdateTask(taskID int64, status string, report, interactionID *string) error {
-	conn, err := GetDB()
-	if err != nil {
-		return err
+	if idx == -1 {
+		return nil
 	}
 
 	if interactionID != nil {
-		_, err = conn.Exec(
-			"UPDATE research_tasks SET status = ?, report = ?, interaction_id = ? WHERE id = ?",
-			status, report, interactionID, taskID,
-		)
-	} else {
-		_, err = conn.Exec(
-			"UPDATE research_tasks SET status = ?, report = ? WHERE id = ?",
-			status, report, taskID,
-		)
+		if err := checkUniqueInteractionID(data.Tasks, *interactionID, taskID); err != nil {
+			return err
+		}
+		data.Tasks[idx].InteractionID = *interactionID
 	}
-	return err
+	if report != nil {
+		data.Tasks[idx].Report = *report
+	}
+	data.Tasks[idx].Status = status
+
+	return saveStoreLocked(dbPath, data)
 }
 
-func GetTask(taskID int64) (*Task, error) {
-	conn, err := GetDB()
+func GetTask(ctx context.Context, taskID int64) (*Task, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	storeMu.Lock()
+	defer storeMu.Unlock()
+
+	data, err := loadStoreLocked(config.DbPath)
 	if err != nil {
 		return nil, err
 	}
 
-	row := conn.QueryRow("SELECT query, report, status FROM research_tasks WHERE id = ?", taskID)
-	var t Task
-	err = row.Scan(&t.Query, &t.Report, &t.Status)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
+	for _, t := range data.Tasks {
+		if t.ID == taskID {
+			taskCopy := t
+			return &taskCopy, nil
 		}
-		return nil, err
 	}
-	t.ID = taskID
-	return &t, nil
+	return nil, nil
 }
 
-func GetRecentTasks(limit int) ([]Task, error) {
-	conn, err := GetDB()
+func GetRecentTasks(ctx context.Context, limit int) ([]Task, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	storeMu.Lock()
+	defer storeMu.Unlock()
+
+	data, err := loadStoreLocked(config.DbPath)
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := conn.Query(
-		"SELECT id, query, status, created_at, interaction_id FROM research_tasks ORDER BY created_at DESC LIMIT ?",
-		limit,
-	)
-	if err != nil {
-		return nil, err
+	if limit <= 0 {
+		return []Task{}, nil
 	}
-	defer rows.Close()
 
-	capacity := limit
-	if capacity < 0 {
-		capacity = 0
-	}
-	tasks := make([]Task, 0, capacity)
-	for rows.Next() {
-		var t Task
-		err := rows.Scan(&t.ID, &t.Query, &t.Status, &t.CreatedAt, &t.InteractionID)
-		if err != nil {
-			return nil, err
+	tasks := make([]Task, len(data.Tasks))
+	copy(tasks, data.Tasks)
+
+	slices.SortFunc(tasks, func(a, b Task) int {
+		if c := cmp.Compare(b.CreatedAt, a.CreatedAt); c != 0 {
+			return c
 		}
-		tasks = append(tasks, t)
+		return cmp.Compare(b.ID, a.ID)
+	})
+
+	if len(tasks) > limit {
+		tasks = tasks[:limit]
 	}
 	return tasks, nil
 }

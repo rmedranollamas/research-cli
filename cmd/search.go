@@ -11,16 +11,25 @@ var searchCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		query := args[0]
-		model, _ := cmd.Flags().GetString("model")
-		parent, _ := cmd.Flags().GetString("parent")
-		verbose, _ := cmd.Flags().GetBool("verbose")
-
-		a, err := newAgentFromConfig()
+		model, err := cmd.Flags().GetString("model")
+		if err != nil {
+			return err
+		}
+		parent, err := cmd.Flags().GetString("parent")
+		if err != nil {
+			return err
+		}
+		verbose, err := cmd.Flags().GetBool("verbose")
 		if err != nil {
 			return err
 		}
 
 		ctx := cmd.Context()
+		a, err := newAgentFromConfig(ctx)
+		if err != nil {
+			return err
+		}
+
 		ui.PrintPanel("Fast Search Starting", query, model)
 
 		report, err := a.RunSearch(ctx, query, model, parent, verbose)
@@ -30,8 +39,14 @@ var searchCmd = &cobra.Command{
 
 		ui.PrintReport(report)
 
-		output, _ := cmd.Flags().GetString("output")
-		force, _ := cmd.Flags().GetBool("force")
+		output, err := cmd.Flags().GetString("output")
+		if err != nil {
+			return err
+		}
+		force, err := cmd.Flags().GetBool("force")
+		if err != nil {
+			return err
+		}
 		return saveReportIfRequested(report, output, force)
 	},
 }
