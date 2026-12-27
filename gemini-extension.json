@@ -1,6 +1,6 @@
 {
   "name": "research-cli",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Deep Research extension using Gemini v1alpha Interactions API",
   "settings": [
     {
