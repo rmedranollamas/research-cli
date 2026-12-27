@@ -109,7 +109,7 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds Go binarie
    gh release download vX.Y.Z -D /tmp/test-release
    cd /tmp/test-release
    sha256sum -c checksums.txt --ignore-missing
-   tar -xzf research-cli_vX.Y.Z_linux_amd64.tar.gz
+   tar -xzf linux.x64.research-cli.tar.gz
    ./skills/gemini-research/scripts/research --version
    ```
 
