@@ -1,48 +1,58 @@
 ---
 name: gemini-research
-description: Perform deep research on complex topics using the Gemini Interactions API. Use when the user needs in-depth information, technical analysis, or comprehensive reports on a specific topic. This skill leverages the Gemini Interactions API for multi-step reasoning and tool use.
-metadata:
-  version: "0.2.1"
+description: Perform deep research, fast grounded search, and image generation using the Gemini Interactions API via the research CLI. Use when the user needs in-depth information, technical analysis, comprehensive reports, or grounded quick answers.
 ---
 
 # Gemini Deep Research Skill
 
-Perform deep research on complex topics using the Gemini Interactions API. This skill uses the `research` CLI to manage long-running research tasks, providing real-time reasoning and comprehensive reports.
+Run long-running Deep Research tasks, fast grounded search, image generation, and local task history queries using the `research` CLI.
 
 ## Prerequisites
 
-- `RESEARCH_GEMINI_API_KEY`: Required to access the Gemini Interactions API.
+- `RESEARCH_GEMINI_API_KEY`: Required Gemini API key with access to the v1alpha Interactions API.
+- `research` binary:
+  - From a platform release archive (`<os>.<arch>.research-cli.tar.gz`), invoke the bundled `scripts/research`.
+  - From a source/git install, invoke `research` on `PATH` (install via `install.sh` or `go build -o research .`).
 
-## Tools
+## Commands
 
-### `research_run`
+### Deep Research (`run`)
 
-Start a new deep research task.
+Start a new deep research task (default agent: `deep-research-preview-04-2026`; max: `deep-research-max-preview-04-2026`).
 
-- **`query`**: (Required) The topic or question to research in depth.
-- **`model`**: (Optional) The Deep Research agent ID to use (default: `deep-research-preview-04-2026`; max: `deep-research-max-preview-04-2026`).
-
-**Example:**
 ```bash
-scripts/research run "The impact of solid-state batteries on the EV industry"
+research run "The impact of solid-state batteries on the EV industry"
 ```
 
-### `research_list`
+### Fast Search (`search`)
 
-List recent research tasks and their status.
+Run a quick grounded search using `gemini-3-flash-preview`.
 
-**Example:**
 ```bash
-scripts/research list
+research search "Latest changes in the Gemini Interactions API"
 ```
 
-### `research_show`
+### Check Status (`status`)
 
-Show the details and report of a specific research task.
+Poll an existing interaction by ID.
 
-- **`id`**: (Required) The ID of the research task to display.
-
-**Example:**
 ```bash
-scripts/research show 5
+research status <interaction_id>
+```
+
+### Generate Image (`generate-image`)
+
+Generate an image using `gemini-3-pro-image-preview`.
+
+```bash
+research generate-image "A clean product render of a brass desk lamp" -o lamp.png
+```
+
+### Task History (`list` / `show`)
+
+List recent local research tasks or display a stored report.
+
+```bash
+research list
+research show <task_id>
 ```

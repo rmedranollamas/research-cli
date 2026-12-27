@@ -5,7 +5,7 @@ Research CLI is a Go-based terminal tool for Gemini Deep Research, fast grounded
 ## Prerequisites
 
 - Gemini API key with access to the v1alpha Interactions API.
-- Go 1.24 or newer if building from source.
+- Go 1.27 or newer if building from source.
 
 Default model and agent strings:
 
@@ -16,11 +16,15 @@ Default model and agent strings:
 
 ## Installation
 
-### Gemini CLI Extension
+### Agent Plugin (Cross-Harness)
+
+This repository ships a standard [Agent Plugins 1.0.0](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json) manifest (`plugin.json`) that works across compatible agent harnesses (Antigravity, Codex, Cursor, Copilot, etc.):
 
 ```bash
-gemini extensions install rmedranollamas/research-cli
+agy plugin install https://github.com/rmedranollamas/research-cli
 ```
+
+Platform release archives (`<os>.<arch>.research-cli.tar.gz`) bundle the `research` binary at `skills/gemini-research/scripts/research`.
 
 ### Standalone Binary
 
@@ -99,8 +103,7 @@ The CLI stores task history in a local JSON file (`~/.research-cli/history.json`
 ## Development
 
 ```bash
-go test ./...
-go vet ./...
+make verify
 go build ./...
 ```
 
@@ -111,7 +114,7 @@ go test ./... -coverprofile=coverage.out
 go tool cover -func=coverage.out
 ```
 
-Release artifacts are built by `.github/workflows/release.yml`. Tagged releases create direct platform binaries plus Gemini extension archives.
+Release artifacts are built by `.github/workflows/release.yml`. Tagged releases create direct platform binaries plus Agent Plugin archives.
 
 ## Troubleshooting
 

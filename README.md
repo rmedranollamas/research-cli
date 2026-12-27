@@ -6,11 +6,15 @@ See [MANUAL.md](MANUAL.md) for the full usage guide.
 
 ## Installation
 
-### Gemini CLI Extension
+### Agent Plugin (Cross-Harness)
+
+This repository ships a standard [Agent Plugins 1.0.0](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json) manifest (`plugin.json`) that works across compatible agent harnesses (Antigravity, Codex, Cursor, Copilot, etc.):
 
 ```bash
-gemini extensions install rmedranollamas/research-cli
+agy plugin install https://github.com/rmedranollamas/research-cli
 ```
+
+Platform release archives (`<os>.<arch>.research-cli.tar.gz`) bundle the `research` binary at `skills/gemini-research/scripts/research`.
 
 ### Standalone Binary
 
@@ -61,8 +65,7 @@ Use `RESEARCH_MODEL=deep-research-max-preview-04-2026` when you want the max Dee
 ## Development
 
 ```bash
-go test ./...
-go vet ./...
+make verify
 go build ./...
 ```
 
@@ -75,4 +78,4 @@ go tool cover -func=coverage.out
 
 ## Agent Skill
 
-The Gemini extension packages `skills/gemini-research/` and `commands/research.toml`, with a platform-specific Go binary placed at `skills/gemini-research/scripts/research`.
+The Agent Plugin manifest (`plugin.json`) packages `skills/gemini-research/`, and platform release archives place the Go binary at `skills/gemini-research/scripts/research`.
