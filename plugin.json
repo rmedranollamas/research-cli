@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "research-cli",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Deep Research, fast grounded search, and image generation via the Gemini Interactions API.",
   "author": {
     "name": "Ramón Medrano Llamas",
