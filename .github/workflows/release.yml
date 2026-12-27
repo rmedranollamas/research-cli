@@ -83,12 +83,13 @@ jobs:
           path: binaries
           merge-multiple: true
 
-      - name: Package Extension Archives
+      - name: Package Plugin Archives
         run: |
-          # Sync version in gemini-extension.json with tag name
+          # Sync version in plugin.json with tag name
           VERSION=${{ github.ref_name }}
           VERSION=${VERSION#v} # strip 'v' prefix
-          sed -i "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" gemini-extension.json
+          jq --arg v "$VERSION" '.version = $v' plugin.json > plugin.json.tmp
+          mv plugin.json.tmp plugin.json
           
           mkdir -p release
           
@@ -114,8 +115,7 @@ jobs:
               mkdir -p "$TEMP_DIR"
               
               # Copy common files
-              cp gemini-extension.json "$TEMP_DIR/"
-              cp -r commands "$TEMP_DIR/"
+              cp plugin.json "$TEMP_DIR/"
               
               # Create the skill structure (compliant with agentskills.io)
               mkdir -p "$TEMP_DIR/skills/gemini-research/scripts"
@@ -134,7 +134,7 @@ jobs:
           done
           
           # Create a generic fallback (source-only, but with skill structure)
-          tar -czf "release/research-cli.tar.gz" gemini-extension.json commands skills README.md MANUAL.md LICENSE
+          tar -czf "release/research-cli.tar.gz" plugin.json skills README.md MANUAL.md LICENSE
 
           # Publish checksums with flat filenames for direct binary and extension archive verification.
           (cd binaries && sha256sum *) > checksums.txt

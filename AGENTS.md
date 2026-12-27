@@ -18,10 +18,9 @@
 - Long-running interactions stream over SSE, then fall back to polling if the stream ends before a report is available. The existing v1alpha Interactions SSE/polling implementation lives in `internal/agent/researcher.go` and must not be extended with raw untyped REST maps.
 - Local task history is stored as JSON at `~/.research-cli/history.json` by default.
 
-## Gemini CLI Extension
+## Agent Plugin
 
-- Manifest: `gemini-extension.json`
-- Slash command: `commands/research.toml`
+- Manifest: `plugin.json` (Agent Plugins 1.0.0 schema: `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`)
 - Skill: `skills/gemini-research/SKILL.md`
 - Release archives place the platform binary at `skills/gemini-research/scripts/research`.
 
@@ -56,7 +55,7 @@ go tool cover -func=coverage.out
 
 ## Release
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds Go binaries for Linux and macOS on amd64 and arm64, packages Gemini extension archives, and publishes checksums.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds Go binaries for Linux and macOS on amd64 and arm64, packages Agent Plugin archives, and publishes checksums.
 
 ### Release Checklist
 
@@ -74,13 +73,13 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds Go binarie
    Update the version string to `X.Y.Z` in:
 
    - `cmd/root.go` (`var version = "X.Y.Z"`)
-   - `gemini-extension.json` (`"version": "X.Y.Z"`)
+   - `plugin.json` (`"version": "X.Y.Z"`)
 
 1. **Commit & push**:
    Stage changes, commit, and push to `main`:
 
    ```bash
-   git add cmd/root.go gemini-extension.json AGENTS.md
+   git add cmd/root.go plugin.json AGENTS.md
    git commit -m "bump version to X.Y.Z"
    git push origin main
    ```
